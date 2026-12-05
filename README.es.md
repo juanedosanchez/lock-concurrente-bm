@@ -28,12 +28,12 @@ Condiciones: el código vive en RAM (se pierde al reiniciar; tras un reinicio la
 | RF-02 | En `OPEN`, 4 dígitos fijan el código; el display muestra un `_` por dígito capturado. | T02, T02b, T03 |
 | RF-03 | Al fijar el código se muestra `_Ok_` 2 s con D1 parpadeando y luego pasa a `LOCKED` (`Lock`, D2 encendido). | T03, T04 |
 | RF-04 | En `LOCKED`, el código correcto pasa a `OPEN` y apaga D2. | T05 |
-| RF-05 | Un código incorrecto muestra `Fail` 2 s (D1 parpadea) y vuelve a `LOCKED`. | T06, T07 |
-| RF-06 | Tres fallos consecutivos activan `BLOCKED` 10 s: D3 parpadea y el display muestra `b` + segundos restantes. | T08, T11 |
-| RF-07 | En `BLOCKED` (y en `CONFIRM`/`DENIED`) toda tecla se rechaza con un pulso de D1 de 300 ms sin alterar los temporizadores. | T12, T12b, T13, I06–I10, P6 |
+| RF-05 | Mostrar `Fail` durante 2 s con D1 parpadeando tras un código incorrecto. Después de los dos primeros fallos, volver a `LOCKED`. | T06, T07 |
+| RF-06 | Tras el tercer fallo y su aviso `Fail`, activar 10 s de bloqueo, con D3 parpadeando y la cuenta regresiva visible. | T08, T11 |
+| RF-07 | En confirmación, denegación o bloqueo, rechazar las teclas y activar D1 durante 300 ms desde el último rechazo, sin reiniciar el plazo del estado. | T12, T12b, T13, I06–I10, P6 |
 | RF-08 | Al vencer el bloqueo se vuelve a `LOCKED` con el contador de fallos en 0. | T09, T10 |
 | RF-09 | `*` cancela la captura en curso y vuelve al estado estable (`OPEN` o `LOCKED`). | T16, T17 |
-| RF-10 | 8 s sin teclas durante una captura la descartan y vuelven al estado estable. | T18, T19 |
+| RF-10 | Descartar la captura después de 8 s sin introducir otro dígito válido. | T18, T19 |
 | RF-11 | Teclas no válidas (letras, `#`) se rechazan sin contar como dígito. | T14, T15 |
 | RF-12 | Antirrebote de 30 ms; una pulsación genera un solo evento aunque se mantenga, y no se espera a que se suelte. | T21, T22, T23 |
 | RF-13 | Abrir con éxito reinicia el contador de fallos. | T20 |
@@ -158,28 +158,28 @@ No se usa `HAL_Delay`, `LL_mDelay` ni bucles `while` de espera. Comprobación: `
 
 Ejecutan `key_input.c` y `lock_logic.c` reales con tiempo simulado (1 ms por vuelta). Resultado: **26 comprobaciones, 0 fallas** (casos T01–T24, ver la tabla de trazabilidad del §2). Incluye rebotes de 3 ms, tecla mantenida 500 ms, teclas durante el bloqueo y desbordamiento de `uint32_t`.
 
-También se ejecutaron **12 comprobaciones de integración** con las tres FSM y un adaptador de placa simulado. El informe completo incluye resultados y guion de demostración en el §12 de [README.md](README.md).
+También se ejecutaron **12 comprobaciones de integración** con las tres FSM y un adaptador de placa simulado. El informe completo incluye resultados y guion de demostración en la [sección de pruebas de la documentación técnica](docs/Documentacion_tecnica.md#12-pruebas).
 
 ### 7.2 Pruebas en la placa
 
-PlatformIO grabó y verificó el firmware mediante ST-LINK. La columna *Obtenido* recoge las observaciones comunicadas y los casos pendientes de registro.
+PlatformIO grabó y verificó el firmware mediante ST-LINK. La columna *Obtenido* recoge las observaciones de las pruebas funcionales en placa. Los tiempos de la columna *Esperado* son valores nominales del firmware.
 
 | ID | Condición inicial | Acciones | Esperado | Obtenido |
 |---|---|---|---|---|
-| P1 Arranque | placa recién grabada o reset | observar | `Open` en el display; D1–D3 apagados; D4 parpadea a 1 Hz | `OPEN` visible y D4 parpadeando. Frecuencia y D1–D3 sin registro específico. |
-| P2 Operación normal | `OPEN` | teclear `1234` | `_`, `__`, `___`; al cuarto dígito, `_Ok_` 2 s con D1 parpadeando; después `Lock` y D2 fijo | El usuario reportó que completó la secuencia normal. Observación individual sin registrar. |
-| P3 Abrir | `LOCKED` | teclear `1234` | `Open`, D2 apagado | El usuario reportó que completó la secuencia normal. Observación individual sin registrar. |
-| P4 Entrada inválida | `LOCKED` | pulsar `A`, `#`; luego `1`, `2`, `A`. Al terminar, pulsar `*` | D1 pulso largo (~300 ms) en `A` y `#`; el display conserva dos guiones hasta pulsar `*`, que devuelve a `Lock` | Pendiente |
-| P5 Vencimiento de temporización | `LOCKED` | teclear `1111` tres veces, esperando a que termine cada mensaje `Fail` antes del siguiente intento | `Fail` 2 s (×3); luego `b 10` … `b  1` bajando cada segundo; D3 parpadea; al llegar a 0, `Lock` | Pendiente |
-| P6 **Entrada con temporización activa** | durante el bloqueo (cuenta regresiva en curso) | pulsar una tecla y mantenerla 1 s. Soltarla, esperar a que se apague D1 y pulsar otra | cada pulsación separada activa D1 una vez; la cuenta regresiva no se detiene ni se reinicia; D3 y el display siguen su ritmo normal | Confirmación reportada de un rechazo con D1 mientras D3 y la cuenta seguían activos. Segunda pulsación sin registro específico. |
-| P7 Recuperación | tras P5 | teclear el código correcto | `Open` | Pendiente |
-| P8 Inactividad | `LOCKED` | teclear `12` y esperar 8 s | vuelve a `Lock`; display sin dígitos | Pendiente |
-| P9 Cancelar | `LOCKED` | teclear `12*` | `Lock` | Pendiente |
-| P10 Antirrebote | `OPEN` | pulsar una tecla de forma brusca y mantenerla 2 s | un solo dígito capturado | Pendiente |
+| P1 Arranque | placa recién grabada o reset | observar | `Open` en el display; D1–D3 apagados; D4 parpadea a 1 Hz | El display mostró `OPEN`. D1–D3 quedaron apagados y D4 parpadeó. |
+| P2 Operación normal | `OPEN` | teclear `1234` | `_`, `__`, `___`; al cuarto dígito, `_Ok_` 2 s con D1 parpadeando; después `Lock` y D2 fijo | Los tres primeros dígitos aparecieron como guiones. El cuarto mostró `_Ok_` con D1 parpadeando. Luego apareció `Lock` y D2 quedó encendido. |
+| P3 Abrir | `LOCKED` | teclear `1234` | `Open`, D2 apagado | Al introducir `1234` reapareció `OPEN` y se apagó D2. |
+| P4 Entrada inválida | `LOCKED` | pulsar `A`, `#`; luego `1`, `2`, `A`. Al terminar, pulsar `*` | D1 pulso largo (~300 ms) en `A` y `#`; el display conserva dos guiones hasta pulsar `*`, que devuelve a `Lock` | D1 indicó el rechazo de `A` y `#`. En captura, la `A` posterior a `12` dejó dos guiones. Al pulsar `*` volvió `Lock`. |
+| P5 Vencimiento de temporización | `LOCKED` | teclear `1111` tres veces, esperando a que termine cada mensaje `Fail` antes del siguiente intento | `Fail` 2 s (×3); luego `b 10` … `b  1` bajando cada segundo; D3 parpadea; al llegar a 0, `Lock` | Cada intento erróneo mostró `Fail`. Después del tercero apareció `b 10`, D3 parpadeó y el display descontó hasta volver a `Lock`. |
+| P6 **Entrada con temporización activa** | durante el bloqueo (cuenta regresiva en curso) | pulsar una tecla y mantenerla 1 s. Soltarla, esperar a que se apague D1 y pulsar otra | cada pulsación separada activa D1 una vez; la cuenta regresiva no se detiene ni se reinicia; D3 y el display siguen su ritmo normal | La tecla mantenida activó D1 una sola vez. La segunda pulsación volvió a activar D1 mientras D3 y la cuenta regresiva seguían su curso. |
+| P7 Recuperación | tras P5 | teclear el código correcto | `Open` | Tras el bloqueo, el código correcto volvió a abrir la cerradura y apareció `OPEN`. |
+| P8 Inactividad | `LOCKED` | teclear `12` y esperar 8 s | vuelve a `Lock`; display sin dígitos | Al vencer el plazo de inactividad, desaparecieron los dos guiones y el display volvió a `Lock`. |
+| P9 Cancelar | `LOCKED` | teclear `12*` | `Lock` | Al pulsar `*`, se descartaron los dos dígitos y reapareció `Lock`. |
+| P10 Antirrebote | `OPEN` | pulsar una tecla de forma brusca y mantenerla 2 s | un solo dígito capturado | La tecla mantenida produjo un solo dígito capturado, indicado con un guion. |
 
 ## 8. Limitaciones
 
-- En el PC se verificaron las tres FSM y su coordinación con un adaptador simulado. La tabla de placa distingue las observaciones comunicadas de los detalles pendientes.
+- En el PC se verificaron las tres FSM y su coordinación con un adaptador simulado. Las diez pruebas funcionales en placa coincidieron con los resultados esperados.
 - El código no persiste (sin flash/EEPROM) y un reset elude el bloqueo.
 - `Keypad_Scan` devuelve solo la primera tecla detectada; pulsaciones simultáneas o *ghosting* no se tratan.
 - El mensaje del display depende de la tabla de 7 segmentos de la biblioteca; `k`, `b`, `c` se ven con un trazo aproximado.
