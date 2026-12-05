@@ -14,6 +14,23 @@ Cerradura de cuatro dígitos para la **Nucleo-L476RG**, con keypad 4×4 y shield
 
 [Ver la demostración completa (MP4, sin audio)](media/Demostracion_Lock_Concurrente.mp4)
 
+## Arquitectura
+
+```mermaid
+flowchart TB
+    keypad["Keypad 4×4"] -->|"Lectura GPIO vía board.c"| input
+    subgraph loop["Una vuelta del superloop"]
+        direction TB
+        input["Inputs_Update · key_input"] -->|"Evento de tecla"| logic["PSM_Process · lock_logic"]
+        logic -->|"Estado y eventos de la cerradura"| output["Outputs_Update · signaling"]
+    end
+    output -->|"GPIO vía board.c"| shield["Display y LEDs del shield"]
+```
+
+La interrupción SysTick solo incrementa un contador de milisegundos. Las tres máquinas avanzan en cada vuelta según sus eventos o el tiempo transcurrido. El módulo de señalización combina el pulso de D1 con el parpadeo de D3 y la cuenta regresiva, sin cambiar el plazo del bloqueo.
+
+La cerradura del curso ya tenía un bloqueo temporal. Esta versión añade la cuenta regresiva y la respuesta visible a las teclas durante el bloqueo. [Reutilización y decisiones de diseño](docs/Documentacion_tecnica.md#10-comparación-con-la-cerradura-original)
+
 ## Requisitos funcionales
 
 | ID | Requisito | Prueba |
@@ -36,9 +53,21 @@ Cerradura de cuatro dígitos para la **Nucleo-L476RG**, con keypad 4×4 y shield
 
 ## Máquinas de estados
 
-El `superloop` llama a `Inputs_Update()`, `PSM_Process()` y `Outputs_Update()`. La entrada entrega eventos a la lógica, y la señalización consume sus eventos y consulta el estado para actualizar los indicadores.
-
 ### Entrada · `key_input`
+
+```mermaid
+stateDiagram-v2
+    [*] --> IDLE
+    IDLE --> DEBOUNCE_PRESS: Se detecta una tecla
+    DEBOUNCE_PRESS --> IDLE: La lectura cambia antes de 30 ms
+    DEBOUNCE_PRESS --> HELD: Lectura estable 30 ms / emite evento
+    HELD --> DEBOUNCE_RELEASE: Deja de detectarse la tecla
+    DEBOUNCE_RELEASE --> HELD: Reaparece la misma tecla
+    DEBOUNCE_RELEASE --> IDLE: Ausencia de la tecla durante 30 ms
+```
+
+<details>
+<summary>Tabla de transiciones</summary>
 
 | Estado | Evento o condición | Acción y siguiente estado |
 |---|---|---|
@@ -47,7 +76,30 @@ El `superloop` llama a `Inputs_Update()`, `PSM_Process()` y `Outputs_Update()`. 
 | `HELD` | Deja de detectarse la tecla | Inicia `DEBOUNCE_RELEASE`. |
 | `DEBOUNCE_RELEASE` | La tecla deja de detectarse durante 30 ms | Vuelve a `IDLE`. Si reaparece antes, vuelve a `HELD`. |
 
+</details>
+
 ### Cerradura · `lock_logic`
+
+```mermaid
+stateDiagram-v2
+    [*] --> OPEN
+    OPEN --> SETTING: Primer dígito
+    SETTING --> SETTING: Dígito intermedio
+    SETTING --> CONFIRM: Cuarto dígito / fija el código
+    SETTING --> OPEN: Asterisco o 8 s sin un dígito válido
+    CONFIRM --> LOCKED: Vencen 2 s de Ok
+    LOCKED --> ENTERING: Primer dígito
+    ENTERING --> ENTERING: Dígito intermedio
+    ENTERING --> LOCKED: Asterisco o 8 s sin un dígito válido
+    ENTERING --> OPEN: Código correcto / reinicia fallos
+    ENTERING --> DENIED: Código incorrecto / suma un fallo
+    DENIED --> LOCKED: Vencen 2 s de Fail con 1 o 2 fallos
+    DENIED --> BLOCKED: Vencen 2 s de Fail con 3 fallos
+    BLOCKED --> LOCKED: Vencen 10 s / reinicia fallos
+```
+
+<details>
+<summary>Tabla de transiciones</summary>
 
 | Estado | Evento o condición | Acción y siguiente estado |
 |---|---|---|
@@ -60,9 +112,24 @@ El `superloop` llama a `Inputs_Update()`, `PSM_Process()` y `Outputs_Update()`. 
 | `DENIED` | Vencen 2 s | Vuelve a `LOCKED` o, tras el tercer fallo, inicia `BLOCKED`. |
 | `BLOCKED` | Vencen 10 s | Reinicia los fallos y vuelve a `LOCKED`. |
 
+</details>
+
 Las teclas inválidas y las pulsaciones en `CONFIRM`, `DENIED` o `BLOCKED` generan un evento de rechazo y dejan correr el plazo vigente.
 
 ### Señalización · `signaling`
+
+```mermaid
+stateDiagram-v2
+    [*] --> STATIC
+    STATIC --> FEEDBACK: Código fijado o intento denegado / parpadea D1
+    FEEDBACK --> STATIC: Vencen 2 s sin inicio de bloqueo
+    FEEDBACK --> BLOCKED: Comienza el bloqueo / parpadea D3
+    STATIC --> BLOCKED: Comienza el bloqueo / parpadea D3
+    BLOCKED --> STATIC: Vence el bloqueo / apaga D3
+```
+
+<details>
+<summary>Tabla de transiciones</summary>
 
 | Estado | Evento o condición | Acción y siguiente estado |
 |---|---|---|
@@ -72,7 +139,9 @@ Las teclas inválidas y las pulsaciones en `CONFIRM`, `DENIED` o `BLOCKED` gener
 | `BLOCKED` | Termina el bloqueo | Apaga D3 y vuelve a `STATIC`. |
 | Cualquiera | Tecla aceptada o rechazada | Activa una indicación temporizada en D1 sin cambiar de estado. |
 
-D2 y el mensaje del display se derivan del estado de la cerradura, incluida la cuenta regresiva.
+</details>
+
+La indicación de tecla en D1 tiene su propio temporizador. D2 y el mensaje del display se actualizan según el estado de la cerradura.
 
 ## Drivers
 
@@ -84,6 +153,14 @@ D2 y el mensaje del display se derivan del estado de la cerradura, incluida la c
 | [`mf_shield.c`](Drivers/LIB/Source/mf_shield.c) | LEDs D1–D4 y display multiplexado | `Dx_Init()`, `Display_Init()`, control de LEDs, `FSM_Write_D4()` y `FSM_D4_Blink()`. |
 | [`systick.c`](Drivers/LIB/Source/systick.c) | SysTick de 1 ms | `SysTick_Handler()` incrementa el contador `volatile` y `Get_Tick()` lo lee. |
 
+### Conexiones
+
+| Periférico | Pines |
+|---|---|
+| Filas del keypad | PA12, PA11, PB12, PB11 · CN10-12, 14, 16, 18 |
+| Columnas del keypad | PB2, PB1, PB15, PB14 · CN10-22, 24, 26, 28 |
+| Display de cuatro dígitos | LCLK PB5, SRCLK PA8, SER PA9 |
+| LEDs D1, D2, D3 y D4 | PA5, PA6, PA7 y PB6, respectivamente |
 
 ## Compilar y grabar
 
