@@ -1,0 +1,77 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[spanish,es-nodecimaldot,es-tabla]{babel}
+\usepackage{booktabs}
+\usepackage{url}
+
+\title{Lock Concurrente: cerradura con firmware bare-metal}
+\author{
+  \IEEEauthorblockN{Juan Eduardo Sánchez Aristizábal}
+  \IEEEauthorblockA{Ingeniería Electrónica, Facultad de Ingeniería\\
+  Universidad Nacional de Colombia\\
+  Estructuras Computacionales\\
+  Profesor Gustavo Adolfo Osorio}
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Se implementó una cerradura de cuatro dígitos para la Nucleo-L476RG. Tres máquinas de estados cooperativas atienden el teclado, la lógica de la cerradura y la señalización. Tras tres intentos incorrectos, el sistema aplica un bloqueo de 10~s y continúa atendiendo el teclado mientras actualiza el indicador y la cuenta regresiva.
+\end{abstract}
+
+\renewcommand{\IEEEkeywordsname}{Palabras clave}
+\begin{IEEEkeywords}
+STM32, bare-metal, superloop, máquinas de estados, PlatformIO.
+\end{IEEEkeywords}
+
+\section{Funcionamiento}
+El sistema arranca en \texttt{OPEN}. Al registrar cuatro dígitos, muestra \texttt{\_Ok\_} durante 2~s y pasa a \texttt{Lock}. El código correcto vuelve a abrir la cerradura. Después del tercer intento incorrecto y su mensaje \texttt{Fail}, la cuenta regresiva empieza en \texttt{b 10}. Durante el bloqueo, D1 señala el rechazo de teclas y D3 sigue parpadeando. La ampliación de la cerradura del curso agrega esta atención concurrente y la cuenta regresiva.
+
+\section{Hardware y conexiones}
+Se utilizó una Nucleo-L476RG con un shield multifunción de cuatro dígitos de siete segmentos y cuatro LEDs, un keypad pasivo de $4\times4$ y un cable USB de datos. La Tabla~\ref{tab:pines} presenta el cableado. Los pines físicos del keypad corresponden al conector ST Morpho CN10~\cite{um1724}.
+
+\begin{table}[!ht]
+\caption{Periféricos y conexiones}
+\label{tab:pines}
+\centering
+\footnotesize
+\begin{tabular}{@{}p{0.30\columnwidth}p{0.64\columnwidth}@{}}
+\toprule
+\textbf{Periférico} & \textbf{GPIO y conector} \\
+\midrule
+Filas del keypad & PA12, PA11, PB12, PB11 (CN10-12, 14, 16, 18) \\
+Columnas del keypad & PB2, PB1, PB15, PB14 (CN10-22, 24, 26, 28) \\
+Display & LCLK en PB5, SRCLK en PA8 y SER en PA9 \\
+LEDs del shield & D1 en PA5, D2 en PA6, D3 en PA7 y D4 en PB6. Activos en bajo. \\
+Temporización & SysTick de 1~ms con HCLK de 4~MHz \\
+Programación & USB CN1 (ST-LINK) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\newpage
+\section{Arquitectura y drivers}
+En cada vuelta del superloop, \path{main.c} ejecuta \path{Inputs_Update}, \path{PSM_Process} y \path{Outputs_Update}. Las máquinas de estados \path{key_input}, \path{lock_logic} y \path{signaling} aplican el antirrebote de 30~ms, procesan los eventos de tecla y actualizan los indicadores. Los plazos se comprueban con el tiempo transcurrido. La interrupción SysTick solo incrementa un contador de milisegundos. El firmware funciona sin RTOS ni retardos bloqueantes.
+
+El adaptador \path{board.c} usa los drivers de \path{Drivers/LIB}. \path{keypad.c} escanea la matriz por GPIO, \path{mf_shield.c} controla los LEDs y multiplexa el display, y \path{systick.c} proporciona la base de tiempo. Cada driver incluye su cabecera.
+
+\section{Compilación y carga}
+En VS Code con PlatformIO IDE, se abre la carpeta del proyecto y se selecciona el entorno \path{nucleo_l476rg}. La tarea \textbf{Build} genera el firmware. Con la placa conectada por ST-LINK, la tarea \textbf{Upload} lo graba y verifica. Desde PlatformIO Core CLI se pueden ejecutar los mismos pasos~\cite{pio}:
+
+\begin{verbatim}
+pio run -e nucleo_l476rg
+pio run -e nucleo_l476rg -t upload
+\end{verbatim}
+
+\section{Verificación y alcance}
+El proyecto descomprimido compiló con PlatformIO y superó 38 comprobaciones en computador. La carga en placa terminó con \texttt{Verified OK}. Se observó \texttt{OPEN} con D4 parpadeando y se reportó un rechazo en D1 mientras D3 y la cuenta regresiva seguían activos. El código se guarda en RAM y se pierde al reiniciar. Los requisitos, las tablas de estados y el registro detallado acompañan al código.
+
+\begin{thebibliography}{00}
+\raggedright
+\bibitem{um1724} STMicroelectronics, \emph{STM32 Nucleo-64 boards (MB1136)}, manual UM1724. [En línea]. Disponible en: \url{https://www.st.com/resource/en/user_manual/dm00105823.pdf}
+\bibitem{pio} PlatformIO, \emph{pio run}, documentación de PlatformIO Core. [En línea]. Disponible en: \url{https://docs.platformio.org/en/latest/core/userguide/cmd_run.html}
+\end{thebibliography}
+
+\end{document}
